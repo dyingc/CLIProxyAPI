@@ -124,6 +124,9 @@ func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Form
 		if promptCacheKey := gjson.GetBytes(req.Payload, "prompt_cache_key"); promptCacheKey.Exists() {
 			cache.ID = strings.TrimSpace(promptCacheKey.String())
 		}
+		if cache.ID == "" && codexPrefixPromptCacheKeyEnabled(e.cfg) {
+			cache.ID = helps.CodexPrefixPromptCacheKey(req.Payload)
+		}
 		if cache.ID == "" {
 			cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
 		}
@@ -263,6 +266,10 @@ func replaceCodexIdentityResponsePayload(payload []byte, from string, to string)
 		return payload
 	}
 	return bytes.ReplaceAll(payload, []byte(from), []byte(to))
+}
+
+func codexPrefixPromptCacheKeyEnabled(cfg *config.Config) bool {
+	return cfg != nil && cfg.Codex.PrefixPromptCacheKey
 }
 
 func codexIdentityConfuseEnabled(cfg *config.Config) bool {

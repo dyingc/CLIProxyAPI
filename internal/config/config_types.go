@@ -158,6 +158,12 @@ type CodexConfig struct {
 	StreamBootstrapBuffering bool `yaml:"stream-bootstrap-buffering" json:"stream-bootstrap-buffering"`
 	// OptimizeMultiAgentV2 optimizes official Codex multi-agent requests.
 	OptimizeMultiAgentV2 bool `yaml:"optimize-multi-agent-v2" json:"optimize-multi-agent-v2"`
+	// PrefixPromptCacheKey derives prompt_cache_key for OpenAI chat completions from the
+	// leading system/developer messages instead of the content-derived session identity.
+	// The default identity hashes the full first user message, which gives every request of a
+	// single-turn batch workload a distinct key and scatters them across upstream nodes.
+	// Default is false.
+	PrefixPromptCacheKey bool `yaml:"prefix-prompt-cache-key" json:"prefix-prompt-cache-key"`
 	// LiveMediaRelay terminates and relays Codex Live WebRTC media in this process.
 	LiveMediaRelay CodexLiveMediaRelayConfig `yaml:"live-media-relay" json:"live-media-relay"`
 }

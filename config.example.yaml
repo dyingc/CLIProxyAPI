@@ -255,6 +255,21 @@ codex:
   # normalizes encrypted agent_message content for Codex, and converts agent_message input
   # into standard user messages for non-Codex upstream protocols.
   optimize-multi-agent-v2: false
+  # Derive prompt_cache_key for /v1/chat/completions from the leading system/developer
+  # messages instead of the content-derived session identity.
+  # Why: the default identity hashes the full first user message (the system prompt is
+  # truncated to 50 runes before hashing). For a conversation that is stable across turns,
+  # but for a batch workload where every request shares one system prompt and varies only
+  # in the user message, it yields a distinct key per request. prompt_cache_key is an
+  # upstream routing-affinity hint, so those requests scatter across nodes and the prefix
+  # cache almost never hits.
+  # Enable this for batch workloads (translation, classification, extraction) that reuse a
+  # large system prompt. Requests carrying an explicit prompt_cache_key, session_id,
+  # conversation_id, or Session-Id header are unaffected either way.
+  # Trade-off: all requests sharing a system prompt route to one upstream cache, which is
+  # the point, but it removes the incidental spread the per-request key provided.
+  # Default: false
+  prefix-prompt-cache-key: false
   # Terminate and relay Codex Live WebRTC audio and DataChannel traffic in this process.
   # This requires inbound UDP reachability. Keep disabled to preserve direct media behavior.
   live-media-relay:
