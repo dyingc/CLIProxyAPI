@@ -544,7 +544,10 @@ func assertUsageMapping(t *testing.T, payload []byte, wantCachedCreation int64, 
 		t.Fatalf("expected reasoning_tokens=5, got %d; payload=%s", got, string(payload))
 	}
 
+	// cache writes are reported under both the house-normalized name and the
+	// upstream name, so OpenAI SDK callers can read cache_write_tokens directly.
 	gotCachedCreation := gjson.GetBytes(payload, "usage.prompt_tokens_details.cached_creation_tokens")
+	gotCacheWrite := gjson.GetBytes(payload, "usage.prompt_tokens_details.cache_write_tokens")
 	if expectCachedCreation {
 		if !gotCachedCreation.Exists() {
 			t.Fatalf("expected cached_creation_tokens to exist, payload=%s", string(payload))
@@ -552,10 +555,19 @@ func assertUsageMapping(t *testing.T, payload []byte, wantCachedCreation int64, 
 		if gotCachedCreation.Int() != wantCachedCreation {
 			t.Fatalf("expected cached_creation_tokens=%d, got %d; payload=%s", wantCachedCreation, gotCachedCreation.Int(), string(payload))
 		}
+		if !gotCacheWrite.Exists() {
+			t.Fatalf("expected cache_write_tokens to exist, payload=%s", string(payload))
+		}
+		if gotCacheWrite.Int() != wantCachedCreation {
+			t.Fatalf("expected cache_write_tokens=%d, got %d; payload=%s", wantCachedCreation, gotCacheWrite.Int(), string(payload))
+		}
 		return
 	}
 	if gotCachedCreation.Exists() {
 		t.Fatalf("expected cached_creation_tokens to be omitted, payload=%s", string(payload))
+	}
+	if gotCacheWrite.Exists() {
+		t.Fatalf("expected cache_write_tokens to be omitted, payload=%s", string(payload))
 	}
 }
 

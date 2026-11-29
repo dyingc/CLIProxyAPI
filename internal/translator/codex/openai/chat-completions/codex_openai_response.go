@@ -117,6 +117,9 @@ func ConvertCodexResponseToOpenAI(_ context.Context, modelName string, originalR
 		}
 		if cacheWriteTokensResult := usageResult.Get("input_tokens_details.cache_write_tokens"); cacheWriteTokensResult.Exists() {
 			template, _ = sjson.SetBytes(template, "usage.prompt_tokens_details.cached_creation_tokens", cacheWriteTokensResult.Int())
+			// Also emit the upstream field name so OpenAI SDK callers, which look for
+			// cache_write_tokens, can observe cache writes without provider-specific code.
+			template, _ = sjson.SetBytes(template, "usage.prompt_tokens_details.cache_write_tokens", cacheWriteTokensResult.Int())
 		}
 		if reasoningTokensResult := usageResult.Get("output_tokens_details.reasoning_tokens"); reasoningTokensResult.Exists() {
 			template, _ = sjson.SetBytes(template, "usage.completion_tokens_details.reasoning_tokens", reasoningTokensResult.Int())
@@ -417,6 +420,9 @@ func ConvertCodexResponseToOpenAINonStream(_ context.Context, _ string, original
 		}
 		if cacheWriteTokensResult := usageResult.Get("input_tokens_details.cache_write_tokens"); cacheWriteTokensResult.Exists() {
 			template, _ = sjson.SetBytes(template, "usage.prompt_tokens_details.cached_creation_tokens", cacheWriteTokensResult.Int())
+			// Also emit the upstream field name so OpenAI SDK callers, which look for
+			// cache_write_tokens, can observe cache writes without provider-specific code.
+			template, _ = sjson.SetBytes(template, "usage.prompt_tokens_details.cache_write_tokens", cacheWriteTokensResult.Int())
 		}
 		if reasoningTokensResult := usageResult.Get("output_tokens_details.reasoning_tokens"); reasoningTokensResult.Exists() {
 			template, _ = sjson.SetBytes(template, "usage.completion_tokens_details.reasoning_tokens", reasoningTokensResult.Int())
