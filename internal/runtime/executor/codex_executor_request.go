@@ -24,6 +24,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	log "github.com/sirupsen/logrus"
 )
@@ -161,6 +162,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		headers = headerSets[0]
 	}
 	var cache helps.CodexCache
+	prefixCacheKeyApplied := false
 	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
 		modelName := ""
 		if doc != nil {
@@ -185,6 +187,13 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		if promptCacheKey := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key"); promptCacheKey.Exists() {
 			cache.ID = strings.Clone(strings.TrimSpace(promptCacheKey.String()))
 		}
+		if cache.ID == "" && e.cfg != nil && e.cfg.Codex.PrefixPromptCacheKey {
+			canonicalID, _ := req.Metadata[cliproxyexecutor.CanonicalSessionIDMetadataKey].(string)
+			if _, hasSession := cliproxysession.ExtractSessionInfo(headers, req.Payload, req.Metadata); !hasSession && canonicalID == "" {
+				cache.ID = helps.CodexPrefixPromptCacheKey(req.Payload)
+				prefixCacheKeyApplied = cache.ID != ""
+			}
+		}
 		if cache.ID == "" {
 			cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
 		}
@@ -206,6 +215,9 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	var rawJSON []byte
 	if doc != nil {
 		rawJSON = doc.Bytes()
+		if prefixCacheKeyApplied {
+			cache.ID = ojson.GetBytesNoCopy(rawJSON, "prompt_cache_key").String()
+		}
 	}
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(rawJSON, from); errMarker != nil {
 		return nil, nil, errMarker

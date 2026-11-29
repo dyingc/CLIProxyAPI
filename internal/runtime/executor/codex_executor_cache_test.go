@@ -10,9 +10,11 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
@@ -92,6 +94,107 @@ func TestCodexExecutorCacheHelper_UsesDerivedSessionUUID(t *testing.T) {
 	}
 	if _, errParse := uuid.Parse(expectedKey); errParse != nil {
 		t.Fatalf("derived prompt cache key %q is not a UUID: %v", expectedKey, errParse)
+	}
+}
+
+func TestCodexExecutorCacheHelper_PrefixPromptCache(t *testing.T) {
+	enabled, errParse := config.ParseConfigBytes([]byte("upstream: {codex: {prefix-prompt-cache-key: true}}"))
+	if errParse != nil {
+		t.Fatal(errParse)
+	}
+	disabled := &config.Config{}
+	const messages = `"messages":[{"role":"system","content":"shared rules"},{"role":"user","content":"first"}]`
+	payload := `{` + messages + `}`
+	otherUser := `{"messages":[{"role":"system","content":"shared rules"},{"role":"user","content":"second"}]}`
+	structured := `{"messages":[{"role":"developer","content":[{"type":"text","text":"shared rules"}]},{"role":"user","content":"second"},{"role":"developer","content":"late instruction"}]}`
+	otherPrefix := `{"messages":[{"role":"developer","content":"other rules"},{"role":"user","content":"first"}]}`
+	cacheKey := func(cfg *config.Config, payload string, headers http.Header, metadata map[string]any) (string, string) {
+		t.Helper()
+		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI, Headers: headers}
+		req, _ := cliproxysession.Enrich(cliproxyexecutor.Request{Payload: []byte(payload), Metadata: metadata}, opts)
+		exec := NewCodexExecutor(cfg)
+		upstream, body, errCache := exec.cacheHelper(t.Context(), opts.SourceFormat, "https://example.com/responses", req, []byte(`{"model":"gpt-5.4"}`), nil, headers)
+		if errCache != nil {
+			t.Fatal(errCache)
+		}
+		return ojson.GetBytesNoCopy(body, "prompt_cache_key").String(), upstream.Header.Get("Session-Id")
+	}
+	first, firstHeader := cacheKey(enabled, payload, nil, nil)
+	second, _ := cacheKey(enabled, otherUser, nil, nil)
+	structuredKey, _ := cacheKey(enabled, structured, nil, nil)
+	different, _ := cacheKey(enabled, otherPrefix, nil, nil)
+	if first == "" || first != second || first != firstHeader || first != structuredKey || first == different {
+		t.Errorf("unexpected prefix keys: first=%q second=%q header=%q structured=%q different=%q", first, second, firstHeader, structuredKey, different)
+	}
+	defaultFirst, _ := cacheKey(disabled, payload, nil, nil)
+	defaultSecond, _ := cacheKey(disabled, otherUser, nil, nil)
+	if defaultFirst == "" || defaultFirst == defaultSecond {
+		t.Errorf("unexpected default keys: first=%q second=%q", defaultFirst, defaultSecond)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		payload  string
+		headers  http.Header
+		metadata map[string]any
+	}{
+		{name: "explicit cache key", payload: `{"prompt_cache_key":"client-key",` + messages + `}`},
+		{name: "session ID", payload: `{"session_id":"client-session",` + messages + `}`},
+		{name: "conversation ID", payload: `{"conversation_id":"client-conversation",` + messages + `}`},
+		{name: "session header", payload: payload, headers: http.Header{"Session-Id": {"client-session"}}},
+		{name: "execution session", payload: payload, metadata: map[string]any{cliproxyexecutor.ExecutionSessionMetadataKey: "execution"}},
+		{name: "canonical session", payload: payload, metadata: map[string]any{cliproxyexecutor.CanonicalSessionIDMetadataKey: "client-session"}},
+		{name: "no instruction prefix", payload: `{"messages":[{"role":"user","content":"first"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantKey, wantHeader := cacheKey(disabled, tc.payload, tc.headers, tc.metadata)
+			gotKey, gotHeader := cacheKey(enabled, tc.payload, tc.headers, tc.metadata)
+			if gotKey != wantKey || gotHeader != wantHeader {
+				t.Errorf("enabled key/header = %q/%q, want %q/%q", gotKey, gotHeader, wantKey, wantHeader)
+			}
+		})
+	}
+}
+
+func TestCodexExecutorCacheHelper_PrefixPromptCachePayloadRules(t *testing.T) {
+	models := []config.PayloadModelRule{{Name: "*", Protocol: "codex"}}
+	for _, tc := range []struct {
+		name    string
+		payload config.PayloadConfig
+		want    string
+	}{
+		{
+			name: "override",
+			payload: config.PayloadConfig{Override: []config.PayloadRule{
+				{Models: models, Params: map[string]any{"prompt_cache_key": "configured-key"}},
+			}},
+			want: "configured-key",
+		},
+		{
+			name: "filter",
+			payload: config.PayloadConfig{Filter: []config.PayloadFilterRule{
+				{Models: models, Params: []string{"prompt_cache_key"}},
+			}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{Codex: config.CodexConfig{PrefixPromptCacheKey: true}, Payload: tc.payload}
+			exec := NewCodexExecutor(cfg)
+			req := cliproxyexecutor.Request{
+				Model:   "gpt-5.4",
+				Payload: []byte(`{"messages":[{"role":"system","content":"shared rules"},{"role":"user","content":"first"}]}`),
+			}
+			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+			ctx := helps.WithPayloadFinalizer(t.Context(), helps.NewPayloadFinalizer(cfg, exec.Identifier(), req.Model, "codex", "", req.Payload, req, opts))
+			upstream, body, errCache := exec.cacheHelper(ctx, opts.SourceFormat, "https://example.com/responses", req, []byte(`{"model":"gpt-5.4"}`), nil)
+			if errCache != nil {
+				t.Fatal(errCache)
+			}
+			key := ojson.GetBytesNoCopy(body, "prompt_cache_key")
+			if key.String() != tc.want || key.Exists() != (tc.want != "") || upstream.Header.Get("Session-Id") != tc.want {
+				t.Errorf("final key/header = %q/%q, want %q", key.String(), upstream.Header.Get("Session-Id"), tc.want)
+			}
+		})
 	}
 }
 

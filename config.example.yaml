@@ -445,6 +445,10 @@ client:
 # Shared upstream behavior applies to OAuth and API-key credentials.
 upstream:
   codex:
+    # Reuse the upstream cache key for Chat Completions with the same leading system/developer text.
+    # Useful for batch requests that share instructions and vary their user message.
+    # Explicit cache keys and session identifiers retain their existing behavior. Default: false.
+    prefix-prompt-cache-key: false
     # Experimental full-duplex Codex Responses WebSocket steering (default: false).
     # Keeps one upstream account/model per socket; accepted input is never replayed.
     response-steering: false

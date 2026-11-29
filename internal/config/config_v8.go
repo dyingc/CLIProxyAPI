@@ -35,6 +35,7 @@ var v8ClientPaths = []configPath{
 
 // Canonical upstream fields win by presence; historical OAuth fields precede globals.
 var v8SharedPaths = []configPath{
+	{"oauth.providers.codex.prefix-prompt-cache-key", "upstream.codex.prefix-prompt-cache-key"},
 	{"oauth.providers.codex.disable-codex-cloaking", "upstream.codex.disable-codex-cloaking"},
 	{"oauth.providers.codex.stream-bootstrap-buffering", "upstream.codex.stream-bootstrap-buffering"},
 	{"oauth.providers.codex.stream-bootstrap-timeout", "upstream.codex.stream-bootstrap-timeout"},
@@ -97,6 +98,7 @@ func buildV8Paths() []configPath {
 		{"codex.stream-bootstrap-timeout", "upstream.codex.stream-bootstrap-timeout"},
 		{"codex.orphan-delegation-compatibility", "upstream.codex.orphan-delegation-compatibility"},
 		{"codex.model-level-cooling", "upstream.codex.model-level-cooling"},
+		{"codex.prefix-prompt-cache-key", "upstream.codex.prefix-prompt-cache-key"},
 		{"codex.response-steering", "upstream.codex.response-steering"},
 		{"codex.upstream-request-compression", "upstream.codex.upstream-request-compression"},
 		{"codex.upstream-request-compression-min-bytes", "upstream.codex.upstream-request-compression-min-bytes"},
