@@ -216,7 +216,11 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if doc != nil {
 		rawJSON = doc.Bytes()
 		if prefixCacheKeyApplied {
-			cache.ID = ojson.GetBytesNoCopy(rawJSON, "prompt_cache_key").String()
+			// Payload rules may replace the generated key with a value unsuitable for a header.
+			cache.ID = ""
+			if key := ojson.GetBytesNoCopy(rawJSON, "prompt_cache_key"); key.Type == ojson.String {
+				cache.ID = cliproxysession.NormalizeExplicitID(key.Str)
+			}
 		}
 	}
 	if errMarker := helps.ValidateCodexSessionInstructionMarker(rawJSON, from); errMarker != nil {

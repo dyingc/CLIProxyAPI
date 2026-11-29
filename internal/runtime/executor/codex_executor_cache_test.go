@@ -159,16 +159,25 @@ func TestCodexExecutorCacheHelper_PrefixPromptCache(t *testing.T) {
 func TestCodexExecutorCacheHelper_PrefixPromptCachePayloadRules(t *testing.T) {
 	models := []config.PayloadModelRule{{Name: "*", Protocol: "codex"}}
 	for _, tc := range []struct {
-		name    string
-		payload config.PayloadConfig
-		want    string
+		name       string
+		payload    config.PayloadConfig
+		want       string
+		wantHeader string
 	}{
 		{
 			name: "override",
 			payload: config.PayloadConfig{Override: []config.PayloadRule{
 				{Models: models, Params: map[string]any{"prompt_cache_key": "configured-key"}},
 			}},
-			want: "configured-key",
+			want:       "configured-key",
+			wantHeader: "configured-key",
+		},
+		{
+			name: "override with control character",
+			payload: config.PayloadConfig{Override: []config.PayloadRule{
+				{Models: models, Params: map[string]any{"prompt_cache_key": "configured\nkey"}},
+			}},
+			want: "configured\nkey",
 		},
 		{
 			name: "filter",
@@ -191,8 +200,8 @@ func TestCodexExecutorCacheHelper_PrefixPromptCachePayloadRules(t *testing.T) {
 				t.Fatal(errCache)
 			}
 			key := ojson.GetBytesNoCopy(body, "prompt_cache_key")
-			if key.String() != tc.want || key.Exists() != (tc.want != "") || upstream.Header.Get("Session-Id") != tc.want {
-				t.Errorf("final key/header = %q/%q, want %q", key.String(), upstream.Header.Get("Session-Id"), tc.want)
+			if key.String() != tc.want || key.Exists() != (tc.want != "") || upstream.Header.Get("Session-Id") != tc.wantHeader {
+				t.Errorf("final key/header = %q/%q, want %q/%q", key.String(), upstream.Header.Get("Session-Id"), tc.want, tc.wantHeader)
 			}
 		})
 	}
