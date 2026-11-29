@@ -173,7 +173,7 @@ From a source checkout, run `./install.sh` in your logged-in macOS session with 
 
 The installed configuration is at `~/Library/Application Support/CLIProxyAPI/config.yaml`. A default installation listens at `http://127.0.0.1:8317`. Read the generated client key from `access.api-keys` in that file. On the first run, pass `--config /path/to/config.yaml` to use a copy of an existing configuration. Use absolute paths for external files referenced by the configuration because the service runs from the installation directory.
 
-Re-run `./install.sh` to update the binary and rotate the key managed by the installer. Update clients to use the new key. Other API keys, management settings, and provider credentials are preserved. For service status, run `launchctl print "gui/$(id -u)/com.cliproxyapi.server"`. The installation directory contains `server.log`.
+Re-run `./install.sh` to update the binary and rotate the key managed by the installer. Update clients to use the new key. Other API keys, management settings, and provider credentials are preserved. Run `./restart.sh` to restart with the current key, or `./restart.sh --rotate-key` to generate a new one without rebuilding the server. Both commands print the Base URL, the full managed API key, and the config path after a successful restart. For service status, run `launchctl print "gui/$(id -u)/com.cliproxyapi.server"`. The installation directory contains `server.log`.
 
 ## Management API
 

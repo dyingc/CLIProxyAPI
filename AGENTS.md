@@ -20,7 +20,8 @@ go build -o test-output ./cmd/server && rm test-output # Verify compile (REQUIRE
 - From a source checkout, run `./install.sh` as the regular user in a logged-in macOS session with the Go version required by `go.mod`. It starts the proxy immediately and at subsequent user logins. On the first run, optionally use `./install.sh --config /absolute/path/to/config.yaml` to import a copy of an existing config.
 - The service uses `~/Library/Application Support/CLIProxyAPI/config.yaml`. A default install exposes `http://127.0.0.1:8317/v1`. Use the generated `access.api-keys` entry as the client's bearer token. Use the installed config for service changes and absolute paths for external files.
 - Re-run `./install.sh` to update the binary and rotate the managed client key, then update clients. Other client keys, management settings, and OAuth credentials are preserved. If the replacement fails its authenticated `/v1/models` check, the installer restores the previous installation.
-- Inspect service status with `launchctl print "gui/$(id -u)/com.cliproxyapi.server"` and check `~/Library/Application Support/CLIProxyAPI/server.log` for startup errors. Avoid exposing client keys in output or logs.
+- Run `./restart.sh` to restart with the current managed key or `./restart.sh --rotate-key` to replace it without rebuilding the server. On success, both commands print the Base URL, full managed key, and config path to the terminal.
+- Inspect service status with `launchctl print "gui/$(id -u)/com.cliproxyapi.server"` and check `~/Library/Application Support/CLIProxyAPI/server.log` for startup errors. Keep client keys out of server logs.
 - See [the macOS installation guide](README.md#install-on-macos) for user-facing instructions.
 
 ## Config

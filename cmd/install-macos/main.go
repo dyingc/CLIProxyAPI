@@ -40,16 +40,21 @@ type installer struct {
 func main() {
 	binary := flag.String("binary", "", "path to the compiled server")
 	initial := flag.String("config", "", "initial configuration file")
+	restart := flag.Bool("restart", false, "restart the installed LaunchAgent")
+	rotateKey := flag.Bool("rotate-key", false, "replace the managed API key while restarting")
 	flag.Parse()
-	if err := run(*binary, *initial); err != nil {
-		fmt.Fprintln(os.Stderr, "Install failed:", err)
+	if err := run(*binary, *initial, *restart, *rotateKey); err != nil {
+		fmt.Fprintln(os.Stderr, "CLIProxyAPI:", err)
 		os.Exit(1)
 	}
 }
 
-func run(binary, initial string) error {
-	if runtime.GOOS != "darwin" || os.Getuid() <= 0 || binary == "" || flag.NArg() != 0 {
-		return errors.New("run ./install.sh as a regular macOS user")
+func run(binary, initial string, restart, rotateKey bool) error {
+	if runtime.GOOS != "darwin" || os.Getuid() <= 0 {
+		return errors.New("run as a regular macOS user")
+	}
+	if flag.NArg() != 0 || (!restart && (binary == "" || rotateKey)) || (restart && (binary != "" || initial != "")) {
+		return errors.New("use ./install.sh to install or update, or ./restart.sh to restart")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -74,11 +79,118 @@ func run(binary, initial string) error {
 	if err := in.launch("print", domain); err != nil {
 		return fmt.Errorf("launchd GUI session %s is unavailable; run from a logged-in macOS session: %w", domain, err)
 	}
+	if restart {
+		info, errRestart := in.restart(domain, rotateKey)
+		if errRestart != nil {
+			return errRestart
+		}
+		fmt.Printf("Base URL: %s\nAPI key: %s\nAPI key file: %s (access.api-keys)\n", info.baseURL, info.key, filepath.Join(in.dir, "config.yaml"))
+		return nil
+	}
 	if err := in.install(domain, binary, initial); err != nil {
 		return err
 	}
 	fmt.Printf("CLIProxyAPI is running. Read the new client API key from %s\n", filepath.Join(in.dir, "config.yaml"))
 	return nil
+}
+
+func (in installer) lock() (*flock.Flock, error) {
+	lock := flock.New(filepath.Join(in.dir, ".install-lock"), flock.SetPermissions(0600))
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, fmt.Errorf("acquire service lock: %w", err)
+	}
+	if !locked {
+		return nil, errors.New("another install or restart is in progress")
+	}
+	return lock, nil
+}
+
+func closeLock(lock *flock.Flock) {
+	if err := lock.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, "Close service lock:", err)
+	}
+}
+
+type restartInfo struct {
+	baseURL, key string
+}
+
+func (in installer) restart(domain string, rotateKey bool) (restartInfo, error) {
+	lock, err := in.lock()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return restartInfo{}, errors.New("CLIProxyAPI is not installed; run ./install.sh first")
+		}
+		return restartInfo{}, err
+	}
+	defer closeLock(lock)
+
+	configPath := filepath.Join(in.dir, "config.yaml")
+	statePath := filepath.Join(in.dir, "managed-key.sha256")
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return restartInfo{}, fmt.Errorf("read installed config: %w", err)
+	}
+	cfg, err := config.ParseConfigBytes(data)
+	if err != nil {
+		return restartInfo{}, errors.New("the installed configuration failed server validation")
+	}
+	state, err := os.ReadFile(statePath)
+	if err != nil {
+		return restartInfo{}, fmt.Errorf("read managed key state: %w", err)
+	}
+	digest := strings.TrimSpace(string(state))
+	var key string
+	for _, candidate := range cfg.APIKeys {
+		if keyDigest(candidate) == digest {
+			key = candidate
+			break
+		}
+	}
+	if key == "" {
+		return restartInfo{}, errors.New("the installed configuration does not contain the managed API key")
+	}
+	if rotateKey {
+		newKey, errGenerate := generateKey()
+		if errGenerate != nil {
+			return restartInfo{}, errGenerate
+		}
+		next, errRotate := rotateConfig(data, digest, newKey, false)
+		if errRotate != nil {
+			return restartInfo{}, errRotate
+		}
+		endpoint, errEndpoint := readinessEndpoint(next, newKey)
+		if errEndpoint != nil {
+			return restartInfo{}, errEndpoint
+		}
+		loaded := in.launch("print", domain+"/"+label) == nil
+		files := []serviceFile{
+			{configPath, 0600, bytes.NewReader(next)},
+			{statePath, 0600, strings.NewReader(keyDigest(newKey) + "\n")},
+		}
+		if errUpdate := in.updateService(domain, loaded, files, endpoint, newKey); errUpdate != nil {
+			return restartInfo{}, errUpdate
+		}
+		return restartInfo{baseURL: strings.TrimSuffix(endpoint, "/models"), key: newKey}, nil
+	}
+	endpoint, err := proxyEndpoint(cfg)
+	if err != nil {
+		return restartInfo{}, err
+	}
+
+	target := domain + "/" + label
+	if in.launch("print", target) == nil {
+		if err := in.launch("kickstart", "-k", target); err != nil {
+			return restartInfo{}, fmt.Errorf("restart LaunchAgent: %w", err)
+		}
+	} else if err := in.launch("bootstrap", domain, in.plist); err != nil {
+		return restartInfo{}, fmt.Errorf("start installed LaunchAgent: %w", err)
+	}
+	if err := in.check(endpoint, key); err != nil {
+		return restartInfo{}, err
+	}
+	return restartInfo{baseURL: strings.TrimSuffix(endpoint, "/models"), key: key}, nil
 }
 
 func (in installer) install(domain, binary, initial string) error {
@@ -88,19 +200,11 @@ func (in installer) install(domain, binary, initial string) error {
 	if err := os.MkdirAll(filepath.Dir(in.plist), 0700); err != nil {
 		return err
 	}
-	lock := flock.New(filepath.Join(in.dir, ".install-lock"), flock.SetPermissions(0600))
-	locked, err := lock.TryLock()
-	if err != nil {
-		return fmt.Errorf("acquire installer lock: %w", err)
+	lock, errLock := in.lock()
+	if errLock != nil {
+		return errLock
 	}
-	if !locked {
-		return errors.New("another installation is in progress")
-	}
-	defer func() {
-		if errClose := lock.Close(); errClose != nil {
-			fmt.Fprintln(os.Stderr, "Close installer lock:", errClose)
-		}
-	}()
+	defer closeLock(lock)
 
 	configPath := filepath.Join(in.dir, "config.yaml")
 	statePath := filepath.Join(in.dir, "managed-key.sha256")
@@ -142,11 +246,10 @@ func (in installer) install(domain, binary, initial string) error {
 		}
 	}
 
-	var entropy [32]byte
-	if _, errRand := rand.Read(entropy[:]); errRand != nil {
-		return fmt.Errorf("generate proxy API key: %w", errRand)
+	key, err := generateKey()
+	if err != nil {
+		return err
 	}
-	key := "cpa-" + hex.EncodeToString(entropy[:])
 	next, err := rotateConfig(current, digest, key, !existing && initial == "")
 	if err != nil {
 		return err
@@ -162,16 +265,22 @@ func (in installer) install(domain, binary, initial string) error {
 	}
 	defer bin.Close()
 
-	inputs := []struct {
-		path string
-		mode os.FileMode
-		data io.Reader
-	}{
+	return in.updateService(domain, loaded, []serviceFile{
 		{binPath, 0700, bin},
 		{configPath, 0600, bytes.NewReader(next)},
 		{statePath, 0600, strings.NewReader(keyDigest(key) + "\n")},
 		{in.plist, 0600, strings.NewReader(launchPlist(binPath, configPath, in.dir))},
-	}
+	}, endpoint, key)
+}
+
+type serviceFile struct {
+	path string
+	mode os.FileMode
+	data io.Reader
+}
+
+func (in installer) updateService(domain string, loaded bool, inputs []serviceFile, endpoint, key string) error {
+	target := domain + "/" + label
 	var staged []*change
 	defer func() {
 		for _, item := range staged {
@@ -184,11 +293,10 @@ func (in installer) install(domain, binary, initial string) error {
 			return fmt.Errorf("stage %s: %w", item.path, errStage)
 		}
 		staged = append(staged, c)
-	}
-
-	if in.validatePlist != nil {
-		if errValidate := in.validatePlist(staged[len(staged)-1].temp); errValidate != nil {
-			return fmt.Errorf("validate LaunchAgent plist: %w", errValidate)
+		if item.path == in.plist && in.validatePlist != nil {
+			if errValidate := in.validatePlist(c.temp); errValidate != nil {
+				return fmt.Errorf("validate LaunchAgent plist: %w", errValidate)
+			}
 		}
 	}
 	if loaded {
@@ -229,6 +337,14 @@ func (in installer) install(domain, binary, initial string) error {
 		return rollback(errCheck)
 	}
 	return nil
+}
+
+func generateKey() (string, error) {
+	var entropy [32]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", fmt.Errorf("generate proxy API key: %w", err)
+	}
+	return "cpa-" + hex.EncodeToString(entropy[:]), nil
 }
 
 func keyDigest(key string) string {
@@ -326,6 +442,10 @@ func readinessEndpoint(data []byte, key string) (string, error) {
 	if !slices.Contains(cfg.APIKeys, key) {
 		return "", errors.New("the updated configuration does not activate the generated API key")
 	}
+	return proxyEndpoint(cfg)
+}
+
+func proxyEndpoint(cfg *config.Config) (string, error) {
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return "", errors.New("set a fixed server.port between 1 and 65535")
 	}
@@ -389,7 +509,7 @@ func waitForProxy(endpoint, key string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("the LaunchAgent did not accept the new API key on /v1/models; check the configured port, TLS trust, and server.log")
+			return errors.New("the LaunchAgent did not accept the configured API key on /v1/models; check the configured port, TLS trust, and server.log")
 		case <-ticker.C:
 		}
 	}
